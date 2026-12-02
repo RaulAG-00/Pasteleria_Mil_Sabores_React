@@ -1,18 +1,23 @@
 import { Link, useNavigate } from "react-router-dom";
 import FormularioUsuario from "../components/FormularioUsuario";
 import { useAuth } from "../context/AuthContext";
-import type { Usuario } from "../types";
+import { mensajeDeError } from "../api/http";
+import type { DatosUsuario } from "../types";
 
 export default function Registro() {
   const { registrarCliente } = useAuth();
   const navigate = useNavigate();
 
-  // Devuelve el error (correo/RUN duplicado) o, si todo sale bien,
-  // inicia sesión automáticamente y va al Home.
-  function guardar(usuario: Usuario): string {
-    const error = registrarCliente(usuario);
-    if (!error) navigate("/");
-    return error;
+  // Devuelve el error del servidor (correo/RUN duplicado...) o, si todo sale bien,
+  // deja la sesión iniciada y va al Home.
+  async function guardar(datos: DatosUsuario): Promise<string> {
+    try {
+      await registrarCliente(datos);
+      navigate("/");
+      return "";
+    } catch (error) {
+      return mensajeDeError(error);
+    }
   }
 
   return (

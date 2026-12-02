@@ -74,6 +74,7 @@ export function formatearRUN(run: string): string {
   return cuerpo.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + "-" + dv;
 }
 
+// Algoritmo oficial (módulo 11) del dígito verificador.
 export function runValido(run: string): boolean {
   const limpio = limpiarRUN(run);
   if (!/^\d{7,8}[0-9K]$/.test(limpio)) return false;
@@ -118,6 +119,7 @@ interface OpcionesValidacionUsuario {
   esAdmin: boolean;
 }
 
+// Si todos los mensajes están vacíos, el formulario es válido.
 export function validarUsuario(
   usuario: ValoresFormularioUsuario,
   { esEdicion, esAdmin }: OpcionesValidacionUsuario

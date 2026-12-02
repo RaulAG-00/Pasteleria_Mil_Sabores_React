@@ -2,7 +2,9 @@ import { useState, type ChangeEvent, type FormEvent } from "react";
 import { Campo, CampoSelect } from "./Campo";
 import { REGIONES_CHILE } from "../data/regiones";
 import { formatearRUN, hayErrores, validarUsuario } from "../utils/validaciones";
-import type { ErroresUsuario, TipoUsuario, Usuario, ValoresFormularioUsuario } from "../types";
+import type {
+  DatosUsuario, ErroresUsuario, TipoUsuario, Usuario, ValoresFormularioUsuario,
+} from "../types";
 
 // Formulario compartido por el registro público y el panel de administración
 // (mismos campos). En el registro el tipo queda fijo en "Cliente"; en el
@@ -12,8 +14,11 @@ interface Props {
   esAdmin?: boolean;
   /** Si viene, se está EDITANDO ese usuario. */
   usuario?: Usuario | null;
-  /** Recibe el usuario ya validado y devuelve un error (p. ej. correo duplicado) o "". */
-  onGuardar: (usuario: Usuario) => string;
+  /**
+   * Recibe los datos ya validados y los envía al backend. Devuelve un mensaje de error
+   * (por ejemplo "Ya existe un cliente con ese correo.") o "" si todo salió bien.
+   */
+  onGuardar: (datos: DatosUsuario) => Promise<string>;
   /** Si viene, se muestra el botón Cancelar. */
   onCancelar?: () => void;
   textoBoton: string;
@@ -32,6 +37,8 @@ export default function FormularioUsuario({
     usuario ? { ...usuario, password: "" } : VACIO
   );
   const [errores, setErrores] = useState<ErroresUsuario>({});
+  const [errorGeneral, setErrorGeneral] = useState("");
+  const [enviando, setEnviando] = useState(false);
 
   const comunas = REGIONES_CHILE[valores.region] ?? [];
 
@@ -45,8 +52,16 @@ export default function FormularioUsuario({
     setValores((actual) => ({ ...actual, region: evento.target.value, comuna: "" }));
   }
 
-  function enviar(evento: FormEvent<HTMLFormElement>): void {
+  // Muestra el error del servidor junto al campo al que se refiere.
+  function mostrarErrorDelServidor(mensaje: string): void {
+    if (mensaje.includes("RUN")) setErrores({ run: mensaje });
+    else if (mensaje.toLowerCase().includes("correo")) setErrores({ correo: mensaje });
+    else setErrorGeneral(mensaje);
+  }
+
+  async function enviar(evento: FormEvent<HTMLFormElement>): Promise<void> {
     evento.preventDefault();
+    if (enviando) return;
 
     const nuevo: ValoresFormularioUsuario = {
       run: formatearRUN(valores.run),
@@ -63,13 +78,15 @@ export default function FormularioUsuario({
 
     const erroresNuevos = validarUsuario(nuevo, { esEdicion, esAdmin });
     setErrores(erroresNuevos);
+    setErrorGeneral("");
     if (hayErrores(erroresNuevos)) return;
 
+    setEnviando(true);
     // Tras validar, el tipo ya no puede estar vacío (en el admin es obligatorio).
-    const duplicado = onGuardar({ ...nuevo, tipoUsuario: nuevo.tipoUsuario as TipoUsuario });
-    if (duplicado) {
-      setErrores({ [duplicado.includes("RUN") ? "run" : "correo"]: duplicado });
-    }
+    const mensaje = await onGuardar({ ...nuevo, tipoUsuario: nuevo.tipoUsuario as TipoUsuario });
+    setEnviando(false);
+
+    if (mensaje) mostrarErrorDelServidor(mensaje);
   }
 
   return (
@@ -131,13 +148,15 @@ export default function FormularioUsuario({
         ayuda={esAdmin ? "Obligatoria al crear. En edición, déjala vacía para no cambiarla." : undefined}
         value={valores.password} onChange={cambiar} error={errores.password} />
 
+      {errorGeneral && <span className="error-campo" role="alert">{errorGeneral}</span>}
+
       {onCancelar ? (
         <div className="acciones-form">
-          <button type="submit" className="btn">{textoBoton}</button>
+          <button type="submit" className="btn" disabled={enviando}>{textoBoton}</button>
           <button type="button" className="btn btn-secundario" onClick={onCancelar}>Cancelar</button>
         </div>
       ) : (
-        <button type="submit" className="btn">{textoBoton}</button>
+        <button type="submit" className="btn" disabled={enviando}>{textoBoton}</button>
       )}
     </form>
   );

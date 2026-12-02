@@ -17,7 +17,7 @@ function agruparPorCategoria(productos: Producto[]): Map<string, Producto[]> {
 }
 
 export default function Productos() {
-  const { productos } = useProductos();
+  const { productos, cargando, error } = useProductos();
   const [params] = useSearchParams();
   const categoria = params.get("categoria");
   const grupos = agruparPorCategoria(productos);
@@ -32,6 +32,9 @@ export default function Productos() {
     <main>
       <section className="productos">
         <h1 className="titulo-principal">Nuestros Productos</h1>
+
+        {cargando && <p className="texto-formulario">Cargando catálogo...</p>}
+        {!cargando && error && <p className="error-campo" role="alert">{error}</p>}
 
         {[...grupos.entries()].map(([nombre, lista]) => {
           const slug = CATEGORIAS.find((c) => c.categoria === nombre)?.slug;
