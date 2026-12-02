@@ -1,8 +1,10 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocalStorage } from "../utils/useLocalStorage";
 import { useAuth } from "./AuthContext";
 import { useProductos } from "./ProductosContext";
 import { useAviso } from "./AvisoContext";
+import { crearPedido } from "../api/pedidos";
+import { mensajeDeError } from "../api/http";
 import { calcularEdad, formatearMonto } from "../utils/formato";
 import type { Descuento, ItemCarrito, ResultadoCompra, TotalesCarrito } from "../types";
 
@@ -18,7 +20,9 @@ import type { Descuento, ItemCarrito, ResultadoCompra, TotalesCarrito } from "..
 //  5. FELICES50: 50% si el usuario logueado tiene 50 años o más.
 //  6. DUOC: 20% si el correo termina en @duoc.cl (no @profesor.duoc.cl).
 //  7. Si aplican ambos descuentos se usa el MAYOR (no se suman).
-//  8. Comprar exige sesión iniciada y descuenta el stock del catálogo.
+//  8. Comprar exige sesión iniciada y crea un pedido en el backend (POST /api/pedidos).
+//     El servidor descuenta el stock y calcula descuentos y total: si difiere de lo que
+//     mostró el carrito, manda el servidor.
 
 interface CarritoContextValue {
   carrito: ItemCarrito[];
@@ -28,7 +32,9 @@ interface CarritoContextValue {
   aumentar: (codigo: string) => void;
   disminuir: (codigo: string) => void;
   eliminar: (codigo: string) => void;
-  comprar: () => ResultadoCompra;
+  /** true mientras se envía el pedido al servidor. */
+  comprando: boolean;
+  comprar: () => Promise<ResultadoCompra>;
 }
 
 const CarritoContext = createContext<CarritoContextValue | null>(null);
@@ -36,8 +42,10 @@ const CarritoContext = createContext<CarritoContextValue | null>(null);
 export function CarritoProvider({ children }: { children: ReactNode }) {
   const [carrito, setCarrito] = useLocalStorage<ItemCarrito[]>("carrito", []);
   const { sesion } = useAuth();
-  const { obtenerProducto, descontarStock } = useProductos();
+  const { obtenerProducto, recargar } = useProductos();
   const { mostrarAviso } = useAviso();
+  const [comprando, setComprando] = useState(false);
+  const enProceso = useRef(false); // evita enviar el mismo pedido dos veces con un doble clic
 
   const cantidadTotal = carrito.reduce((total, item) => total + item.cantidad, 0);
 
@@ -127,9 +135,12 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
   }, [carrito, sesion]);
 
   // ---------- Comprar ----------
-  // Pasos: carrito con cosas -> usuario logueado -> stock suficiente
-  // -> descontar stock -> vaciar carrito -> aviso de éxito.
-  function comprar(): ResultadoCompra {
+  // Pasos: carrito con cosas -> usuario logueado -> stock suficiente (según el catálogo
+  // cargado) -> crear el pedido en el backend -> vaciar carrito y recargar el stock.
+  // Devuelve { ok, requiereLogin } para que la página decida si redirige.
+  async function comprar(): Promise<ResultadoCompra> {
+    if (enProceso.current) return { ok: false };
+
     if (carrito.length === 0) {
       mostrarAviso("Tu carrito está vacío.", "error");
       return { ok: false };
@@ -140,22 +151,41 @@ export function CarritoProvider({ children }: { children: ReactNode }) {
       return { ok: false, requiereLogin: true };
     }
 
+    // El backend pide el id de cada producto, no su código.
+    const items: { productoId: number; cantidad: number }[] = [];
     for (const item of carrito) {
-      const stock = obtenerProducto(item.codigo)?.stock ?? 0;
-      if (item.cantidad > stock) {
+      const producto = obtenerProducto(item.codigo);
+      if (!producto) {
+        mostrarAviso(item.nombre + " ya no está disponible.", "error");
+        return { ok: false };
+      }
+      if (item.cantidad > producto.stock) {
         mostrarAviso("No hay stock suficiente de " + item.nombre + ".", "error");
         return { ok: false };
       }
+      items.push({ productoId: producto.id, cantidad: item.cantidad });
     }
 
-    descontarStock(carrito);
-    setCarrito([]);
-    mostrarAviso("Compra realizada por " + formatearMonto(totales.total) + ".", "ok");
-    return { ok: true };
+    enProceso.current = true;
+    setComprando(true);
+    try {
+      const pedido = await crearPedido({ clienteId: sesion.id, items });
+      setCarrito([]);
+      await recargar();
+      mostrarAviso("Compra realizada por " + formatearMonto(pedido.total) + ".", "ok");
+      return { ok: true };
+    } catch (error) {
+      mostrarAviso(mensajeDeError(error), "error");
+      await recargar(); // el stock pudo cambiar mientras tanto
+      return { ok: false };
+    } finally {
+      enProceso.current = false;
+      setComprando(false);
+    }
   }
 
   const valor: CarritoContextValue = {
-    carrito, cantidadTotal, totales, agregar, aumentar, disminuir, eliminar, comprar,
+    carrito, cantidadTotal, totales, agregar, aumentar, disminuir, eliminar, comprando, comprar,
   };
 
   return <CarritoContext.Provider value={valor}>{children}</CarritoContext.Provider>;

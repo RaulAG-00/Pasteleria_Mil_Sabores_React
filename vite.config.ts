@@ -8,5 +8,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: "jsdom",
+    // Arregla localStorage en versiones recientes de Node (ver el archivo).
+    setupFiles: ["./src/__tests__/setup.ts"],
   },
 });

@@ -3,11 +3,11 @@ import { useCarrito } from "../context/CarritoContext";
 import { formatearMonto, urlImagen } from "../utils/formato";
 
 export default function Carrito() {
-  const { carrito, totales, aumentar, disminuir, eliminar, comprar } = useCarrito();
+  const { carrito, totales, aumentar, disminuir, eliminar, comprando, comprar } = useCarrito();
   const navigate = useNavigate();
 
-  function finalizarCompra(): void {
-    const resultado = comprar();
+  async function finalizarCompra(): Promise<void> {
+    const resultado = await comprar();
     if (resultado.requiereLogin) navigate("/login");
   }
 
@@ -61,8 +61,9 @@ export default function Carrito() {
           </p>
           <p>Total de la compra</p>
           <span id="total-carrito">{formatearMonto(totales.total)}</span>
-          <button type="button" className="btn" id="btn-comprar" onClick={finalizarCompra}>
-            Comprar
+          <button type="button" className="btn" id="btn-comprar" disabled={comprando}
+            onClick={() => void finalizarCompra()}>
+            {comprando ? "Procesando..." : "Comprar"}
           </button>
         </div>
       </div>

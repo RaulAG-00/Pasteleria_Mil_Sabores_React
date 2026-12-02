@@ -3,7 +3,7 @@ import Layout from "./components/Layout";
 import RutaAdmin from "./components/RutaAdmin";
 import Home from "./pages/Home";
 import Productos from "./pages/Productos";
-import ProductoDetalle from "./pages/ProductosDetalle";
+import ProductoDetalle from "./pages/ProductoDetalle";
 import Nosotros from "./pages/Nosotros";
 import Blogs from "./pages/Blogs";
 import Contacto from "./pages/Contacto";

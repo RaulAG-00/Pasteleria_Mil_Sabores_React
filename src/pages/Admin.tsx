@@ -1,32 +1,63 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import FormularioUsuario from "../components/FormularioUsuario";
 import { useAuth } from "../context/AuthContext";
 import { useAviso } from "../context/AvisoContext";
-import type { Usuario } from "../types";
+import { actualizarCliente, crearCliente, eliminarCliente, listarClientes } from "../api/clientes";
+import { mensajeDeError } from "../api/http";
+import type { DatosUsuario, Usuario } from "../types";
 
-// Panel de administración de usuarios: listar, crear, editar y eliminar.
+// Panel de administración de usuarios: listar, crear, editar y eliminar contra la API.
 // La ruta está protegida por <RutaAdmin> en App.tsx.
 export default function Admin() {
-  const { usuarios, guardarUsuario, eliminarUsuario } = useAuth();
+  const { sesion, actualizarSesion } = useAuth();
   const { mostrarAviso } = useAviso();
+
+  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
 
   // Usuario que se está editando (null = creando uno nuevo).
   const [editando, setEditando] = useState<Usuario | null>(null);
   // Cambiar la `key` reinicia el formulario (lo deja vacío o con otro usuario).
   const [claveForm, setClaveForm] = useState(0);
 
+  const cargar = useCallback(async (): Promise<void> => {
+    try {
+      setUsuarios(await listarClientes());
+      setError("");
+    } catch (e) {
+      setError(mensajeDeError(e));
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
+
   function reiniciarFormulario(usuario: Usuario | null = null): void {
     setEditando(usuario);
     setClaveForm((k) => k + 1);
   }
 
-  function guardar(usuario: Usuario): string {
-    const error = guardarUsuario(usuario, editando ? editando.run : "");
-    if (error) return error;
+  // Devuelve el error del servidor (por ejemplo correo duplicado) o "" si se guardó.
+  async function guardar(datos: DatosUsuario): Promise<string> {
+    try {
+      const guardado = editando
+        ? await actualizarCliente(editando.id, datos)
+        : await crearCliente(datos);
 
-    mostrarAviso(editando ? "Usuario actualizado." : "Usuario creado.", "ok");
-    reiniciarFormulario();
-    return "";
+      // Si el administrador se edita a sí mismo, la sesión refleja el cambio.
+      if (editando && sesion?.id === guardado.id) actualizarSesion(guardado);
+
+      mostrarAviso(editando ? "Usuario actualizado." : "Usuario creado.", "ok");
+      reiniciarFormulario();
+      await cargar();
+      return "";
+    } catch (e) {
+      return mensajeDeError(e);
+    }
   }
 
   function editar(usuario: Usuario): void {
@@ -34,13 +65,18 @@ export default function Admin() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function eliminar(run: string): void {
-    const error = eliminarUsuario(run);
-    if (error) {
-      mostrarAviso(error, "error");
-    } else {
+  async function eliminar(usuario: Usuario): Promise<void> {
+    if (sesion?.id === usuario.id) {
+      mostrarAviso("No puedes eliminar tu propio usuario.", "error");
+      return;
+    }
+    try {
+      await eliminarCliente(usuario.id);
       mostrarAviso("Usuario eliminado.", "ok");
-      if (editando && editando.run === run) reiniciarFormulario();
+      if (editando && editando.id === usuario.id) reiniciarFormulario();
+      await cargar();
+    } catch (e) {
+      mostrarAviso(mensajeDeError(e), "error");
     }
   }
 
@@ -65,6 +101,8 @@ export default function Admin() {
 
       <section className="tabla-contenedor">
         <h2>Listado de usuarios</h2>
+        {cargando && <p className="texto-formulario">Cargando usuarios...</p>}
+        {!cargando && error && <p className="error-campo" role="alert">{error}</p>}
         <div className="tabla-scroll">
           <table id="tabla-usuarios" className="tabla-admin">
             <thead>
@@ -79,7 +117,7 @@ export default function Admin() {
             </thead>
             <tbody>
               {usuarios.map((u) => (
-                <tr key={u.run}>
+                <tr key={u.id}>
                   <td>{u.run}</td>
                   <td>{u.nombre} {u.apellidos}</td>
                   <td>{u.correo}</td>
@@ -89,7 +127,7 @@ export default function Admin() {
                     <button type="button" className="btn btn-pequeno" onClick={() => editar(u)}>
                       Editar
                     </button>
-                    <button type="button" className="btn btn-pequeno btn-eliminar" onClick={() => eliminar(u.run)}>
+                    <button type="button" className="btn btn-pequeno btn-eliminar" onClick={() => void eliminar(u)}>
                       Eliminar
                     </button>
                   </td>

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Campo } from "../components/Campo";
 import { useAuth } from "../context/AuthContext";
+import { mensajeDeError } from "../api/http";
 import { validarCorreo, validarPassword } from "../utils/validaciones";
 import type { Errores } from "../types";
 
@@ -11,9 +12,11 @@ export default function Login() {
   const [correo, setCorreo] = useState("");
   const [password, setPassword] = useState("");
   const [errores, setErrores] = useState<Errores<"correo" | "password">>({});
+  const [enviando, setEnviando] = useState(false);
 
-  function enviar(evento: FormEvent<HTMLFormElement>): void {
+  async function enviar(evento: FormEvent<HTMLFormElement>): Promise<void> {
     evento.preventDefault();
+    if (enviando) return;
 
     const erroresNuevos = {
       correo: validarCorreo(correo, true),
@@ -22,20 +25,22 @@ export default function Login() {
     setErrores(erroresNuevos);
     if (erroresNuevos.correo || erroresNuevos.password) return;
 
-    const usuario = iniciarSesion(correo, password);
-    if (!usuario) {
-      setErrores({ password: "Correo o contraseña incorrectos." });
-      return;
+    setEnviando(true);
+    try {
+      const usuario = await iniciarSesion(correo, password);
+      navigate(usuario.tipoUsuario === "Administrador" ? "/admin" : "/");
+    } catch (error) {
+      // Credenciales incorrectas (401) o servidor apagado: se muestra el mensaje del backend.
+      setErrores({ password: mensajeDeError(error) });
+      setEnviando(false);
     }
-
-    navigate(usuario.tipoUsuario === "Administrador" ? "/admin" : "/");
   }
 
   return (
     <main className="formulario-pagina">
       <h1 className="titulo-principal">Iniciar sesión</h1>
       <p className="texto-formulario">
-        Simulación de acceso sin base de datos. Los usuarios se guardan en este navegador.
+        Ingresa con una cuenta registrada en el sistema.
       </p>
 
       <form className="formulario" noValidate onSubmit={enviar}>
@@ -47,7 +52,7 @@ export default function Login() {
           placeholder="4 a 10 caracteres"
           value={password} onChange={(e) => setPassword(e.target.value)} error={errores.password} />
 
-        <button type="submit" className="btn">Entrar</button>
+        <button type="submit" className="btn" disabled={enviando}>Entrar</button>
       </form>
 
       <p className="texto-formulario">

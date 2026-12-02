@@ -1,41 +1,49 @@
-import { createContext, useContext, type ReactNode } from "react";
-import { useLocalStorage } from "../utils/useLocalStorage";
-import { PRODUCTOS_INICIALES } from "../data/productos";
-import type { ItemCarrito, Producto } from "../types";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { listarProductos } from "../api/productos";
+import { mensajeDeError } from "../api/http";
+import type { Producto } from "../types";
 
-// Catálogo con stock. Se guarda en localStorage ("productos") para que,
-// al comprar, las unidades bajen y se recuerden al recargar.
-
-type ItemVendido = Pick<ItemCarrito, "codigo" | "cantidad">;
+// Catálogo con stock. Se carga desde el backend al abrir la aplicación y se vuelve a
+// cargar después de cada compra, para mostrar el stock que quedó en la base de datos.
 
 interface ProductosContextValue {
   productos: Producto[];
+  /** true mientras llega la primera respuesta del servidor. */
+  cargando: boolean;
+  /** Mensaje si no se pudo cargar el catálogo; vacío si todo está bien. */
+  error: string;
   obtenerProducto: (codigo: string) => Producto | undefined;
-  descontarStock: (items: ItemVendido[]) => void;
+  recargar: () => Promise<void>;
 }
 
 const ProductosContext = createContext<ProductosContextValue | null>(null);
 
 export function ProductosProvider({ children }: { children: ReactNode }) {
-  const [productos, setProductos] = useLocalStorage<Producto[]>("productos", PRODUCTOS_INICIALES);
+  const [productos, setProductos] = useState<Producto[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState("");
+
+  const recargar = useCallback(async (): Promise<void> => {
+    try {
+      setProductos(await listarProductos());
+      setError("");
+    } catch (e) {
+      setError(mensajeDeError(e));
+    } finally {
+      setCargando(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void recargar();
+  }, [recargar]);
 
   function obtenerProducto(codigo: string): Producto | undefined {
     return productos.find((p) => p.codigo === codigo);
   }
 
-  // Lo usa el carrito al comprar.
-  function descontarStock(items: ItemVendido[]): void {
-    setProductos((actuales) =>
-      actuales.map((producto) => {
-        const item = items.find((i) => i.codigo === producto.codigo);
-        if (!item) return producto;
-        return { ...producto, stock: Math.max(0, producto.stock - item.cantidad) };
-      })
-    );
-  }
-
   return (
-    <ProductosContext.Provider value={{ productos, obtenerProducto, descontarStock }}>
+    <ProductosContext.Provider value={{ productos, cargando, error, obtenerProducto, recargar }}>
       {children}
     </ProductosContext.Provider>
   );
