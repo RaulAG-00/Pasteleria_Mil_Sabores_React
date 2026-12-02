@@ -1,0 +1,177 @@
+### Ejemplos de peticiones. Funciona con la extensión "REST Client" de VS Code
+### o con el cliente HTTP de IntelliJ. Pulsa "Send Request" sobre cada una.
+### Los ids suponen una base de datos nueva (ver README).
+
+@base = http://localhost:8080/api
+
+# =====================  AUTENTICACIÓN  =====================
+
+### Iniciar sesión (200 con los datos del cliente)
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "correo": "alumno@duoc.cl", "password": "duoc1" }
+
+### Error esperado (401): contraseña incorrecta
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "correo": "alumno@duoc.cl", "password": "mala" }
+
+# =====================  CLIENTES  =====================
+
+### Listar clientes
+GET {{base}}/clientes
+
+### Obtener un cliente
+GET {{base}}/clientes/1
+
+### Crear un cliente
+POST {{base}}/clientes
+Content-Type: application/json
+
+{
+  "run": "12.345.678-5",
+  "nombre": "Nora",
+  "apellidos": "Prueba",
+  "correo": "nora@gmail.com",
+  "fechaNacimiento": "1995-04-10",
+  "region": "Valparaíso",
+  "comuna": "Quilpué",
+  "direccion": "Calle 1 #123",
+  "password": "abcd"
+}
+
+### Actualizar un cliente (la contraseña es opcional: si no se envía, se conserva)
+PUT {{base}}/clientes/5
+Content-Type: application/json
+
+{
+  "run": "12.345.678-5",
+  "nombre": "Nora",
+  "apellidos": "Prueba Actualizada",
+  "correo": "nora@gmail.com",
+  "fechaNacimiento": "1995-04-10",
+  "region": "Valparaíso",
+  "comuna": "Viña del Mar",
+  "direccion": "Calle 2 #456"
+}
+
+### Eliminar un cliente (falla con 409 si tiene pedidos)
+DELETE {{base}}/clientes/5
+
+### Error esperado (400): RUN inválido
+POST {{base}}/clientes
+Content-Type: application/json
+
+{
+  "run": "12.345.678-9",
+  "nombre": "X",
+  "apellidos": "Y",
+  "correo": "x@hotmail.com",
+  "region": "Maule",
+  "comuna": "Talca",
+  "direccion": "Calle",
+  "password": "abcd"
+}
+
+# =====================  PRODUCTOS  =====================
+
+### Listar productos
+GET {{base}}/productos
+
+### Filtrar por categoría
+GET {{base}}/productos?categoria=Productos Veganos
+
+### Obtener por id
+GET {{base}}/productos/1
+
+### Obtener por código
+GET {{base}}/productos/codigo/TC001
+
+### Crear un producto
+POST {{base}}/productos
+Content-Type: application/json
+
+{
+  "codigo": "PT003",
+  "nombre": "Kuchen de Frambuesa",
+  "categoria": "Pastelería Tradicional",
+  "precio": 7000,
+  "stock": 15,
+  "imagen": "kuchen-frambuesa.jpg",
+  "descripcion": "Kuchen artesanal con frambuesas frescas."
+}
+
+### Actualizar un producto
+PUT {{base}}/productos/17
+Content-Type: application/json
+
+{
+  "codigo": "PT003",
+  "nombre": "Kuchen de Frambuesa",
+  "categoria": "Pastelería Tradicional",
+  "precio": 7500,
+  "stock": 20,
+  "imagen": "kuchen-frambuesa.jpg",
+  "descripcion": "Kuchen artesanal con frambuesas frescas."
+}
+
+### Eliminar un producto (falla con 409 si aparece en pedidos)
+DELETE {{base}}/productos/17
+
+# =====================  PEDIDOS  =====================
+
+### Crear un pedido (cliente 3 = estudiante DUOC -> 20 % de descuento)
+POST {{base}}/pedidos
+Content-Type: application/json
+
+{
+  "clienteId": 3,
+  "items": [
+    { "productoId": 13, "cantidad": 1 },
+    { "productoId": 14, "cantidad": 2 }
+  ]
+}
+
+### Pedido de un cliente mayor de 50 (cliente 4 -> 50 % de descuento)
+POST {{base}}/pedidos
+Content-Type: application/json
+
+{
+  "clienteId": 4,
+  "items": [ { "productoId": 1, "cantidad": 1 } ]
+}
+
+### Listar todos los pedidos
+GET {{base}}/pedidos
+
+### Pedidos de un cliente
+GET {{base}}/pedidos?clienteId=3
+
+### Obtener un pedido
+GET {{base}}/pedidos/1
+
+### Cambiar el estado (PENDIENTE -> PAGADO -> ENVIADO -> ENTREGADO, o CANCELADO)
+PUT {{base}}/pedidos/1/estado
+Content-Type: application/json
+
+{ "estado": "PAGADO" }
+
+### Cancelar un pedido (las unidades vuelven al stock)
+PUT {{base}}/pedidos/1/estado
+Content-Type: application/json
+
+{ "estado": "CANCELADO" }
+
+### Eliminar un pedido
+DELETE {{base}}/pedidos/1
+
+### Error esperado (409): stock insuficiente
+POST {{base}}/pedidos
+Content-Type: application/json
+
+{
+  "clienteId": 2,
+  "items": [ { "productoId": 16, "cantidad": 999 } ]
+}
