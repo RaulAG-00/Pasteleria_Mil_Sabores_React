@@ -25,6 +25,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> reglaNegocio(ReglaNegocioException ex) {
         return construir(HttpStatus.BAD_REQUEST, ex.getMessage(), Map.of());
     }
+
+    @ExceptionHandler(CredencialesInvalidasException.class)
+    public ResponseEntity<ApiError> credenciales(CredencialesInvalidasException ex) {
+        return construir(HttpStatus.UNAUTHORIZED, ex.getMessage(), Map.of());
+    }
+
     @ExceptionHandler(ConflictoException.class)
     public ResponseEntity<ApiError> conflicto(ConflictoException ex) {
         return construir(HttpStatus.CONFLICT, ex.getMessage(), Map.of());
