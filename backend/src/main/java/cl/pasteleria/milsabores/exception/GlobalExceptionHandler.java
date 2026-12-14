@@ -7,6 +7,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -29,6 +30,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(CredencialesInvalidasException.class)
     public ResponseEntity<ApiError> credenciales(CredencialesInvalidasException ex) {
         return construir(HttpStatus.UNAUTHORIZED, ex.getMessage(), Map.of());
+    }
+
+    // Lo lanzan @PreAuthorize y Seguridad.exigirPropietarioOPersonal: hay token, pero el rol no alcanza.
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiError> accesoDenegado(AccessDeniedException ex) {
+        return construir(HttpStatus.FORBIDDEN, "No tienes permisos para realizar esta acción.", Map.of());
     }
 
     @ExceptionHandler(ConflictoException.class)
