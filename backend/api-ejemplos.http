@@ -1,12 +1,25 @@
-### Ejemplos de peticiones. Funciona con la extensión "REST Client" de VS Code
-### o con el cliente HTTP de IntelliJ. Pulsa "Send Request" sobre cada una.
-### Los ids suponen una base de datos nueva (ver README).
+### Ejemplos de peticiones. Funciona con la extensión "REST Client" de VS Code.
+### Pulsa "Send Request" sobre cada una. Los ids suponen una base de datos nueva (ver README).
+###
+### La API usa tokens JWT: primero ejecuta los "login" de abajo. Cada uno guarda su token en una
+### variable (tokenAdmin, tokenAlumno) que se usa en la cabecera Authorization de las demás peticiones.
+### (En IntelliJ no existe esta sintaxis: copia el token del login y pégalo en @tokenAdmin / @tokenAlumno.)
 
 @base = http://localhost:8080/api
+@tokenAdmin = {{loginAdmin.response.body.$.token}}
+@tokenAlumno = {{loginAlumno.response.body.$.token}}
 
 # =====================  AUTENTICACIÓN  =====================
 
-### Iniciar sesión (200 con los datos del cliente)
+### Iniciar sesión como administrador (200: devuelve "token" y los datos del cliente)
+# @name loginAdmin
+POST {{base}}/auth/login
+Content-Type: application/json
+
+{ "correo": "admin@gmail.com", "password": "admin1" }
+
+### Iniciar sesión como estudiante DUOC (cliente 3)
+# @name loginAlumno
 POST {{base}}/auth/login
 Content-Type: application/json
 
@@ -18,16 +31,42 @@ Content-Type: application/json
 
 { "correo": "alumno@duoc.cl", "password": "mala" }
 
+### Registrarse (201: crea un CLIENTE y devuelve su token; es público)
+POST {{base}}/auth/registro
+Content-Type: application/json
+
+{
+  "run": "12.345.678-5",
+  "nombre": "Nora",
+  "apellidos": "Prueba",
+  "correo": "nora@gmail.com",
+  "fechaNacimiento": "1995-04-10",
+  "region": "Valparaíso",
+  "comuna": "Quilpué",
+  "direccion": "Calle 1 #123",
+  "password": "abcd"
+}
+
+### Error esperado (401): pedir un recurso protegido SIN token
+GET {{base}}/clientes
+
+### Error esperado (403): un cliente intenta listar clientes (solo el administrador puede)
+GET {{base}}/clientes
+Authorization: Bearer {{tokenAlumno}}
+
 # =====================  CLIENTES  =====================
 
 ### Listar clientes
 GET {{base}}/clientes
+Authorization: Bearer {{tokenAdmin}}
 
 ### Obtener un cliente
 GET {{base}}/clientes/1
+Authorization: Bearer {{tokenAdmin}}
 
 ### Crear un cliente
 POST {{base}}/clientes
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -44,6 +83,7 @@ Content-Type: application/json
 
 ### Actualizar un cliente (la contraseña es opcional: si no se envía, se conserva)
 PUT {{base}}/clientes/5
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -59,9 +99,11 @@ Content-Type: application/json
 
 ### Eliminar un cliente (falla con 409 si tiene pedidos)
 DELETE {{base}}/clientes/5
+Authorization: Bearer {{tokenAdmin}}
 
 ### Error esperado (400): RUN inválido
 POST {{base}}/clientes
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -91,6 +133,7 @@ GET {{base}}/productos/codigo/TC001
 
 ### Crear un producto
 POST {{base}}/productos
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -105,6 +148,7 @@ Content-Type: application/json
 
 ### Actualizar un producto
 PUT {{base}}/productos/17
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -119,11 +163,13 @@ Content-Type: application/json
 
 ### Eliminar un producto (falla con 409 si aparece en pedidos)
 DELETE {{base}}/productos/17
+Authorization: Bearer {{tokenAdmin}}
 
 # =====================  PEDIDOS  =====================
 
 ### Crear un pedido (cliente 3 = estudiante DUOC -> 20 % de descuento)
 POST {{base}}/pedidos
+Authorization: Bearer {{tokenAlumno}}
 Content-Type: application/json
 
 {
@@ -136,6 +182,7 @@ Content-Type: application/json
 
 ### Pedido de un cliente mayor de 50 (cliente 4 -> 50 % de descuento)
 POST {{base}}/pedidos
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {
@@ -145,30 +192,37 @@ Content-Type: application/json
 
 ### Listar todos los pedidos
 GET {{base}}/pedidos
+Authorization: Bearer {{tokenAdmin}}
 
 ### Pedidos de un cliente
 GET {{base}}/pedidos?clienteId=3
+Authorization: Bearer {{tokenAdmin}}
 
 ### Obtener un pedido
 GET {{base}}/pedidos/1
+Authorization: Bearer {{tokenAdmin}}
 
 ### Cambiar el estado (PENDIENTE -> PAGADO -> ENVIADO -> ENTREGADO, o CANCELADO)
 PUT {{base}}/pedidos/1/estado
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 { "estado": "PAGADO" }
 
 ### Cancelar un pedido (las unidades vuelven al stock)
 PUT {{base}}/pedidos/1/estado
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 { "estado": "CANCELADO" }
 
 ### Eliminar un pedido
 DELETE {{base}}/pedidos/1
+Authorization: Bearer {{tokenAdmin}}
 
 ### Error esperado (409): stock insuficiente
 POST {{base}}/pedidos
+Authorization: Bearer {{tokenAdmin}}
 Content-Type: application/json
 
 {

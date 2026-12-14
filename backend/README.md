@@ -1,7 +1,8 @@
 # API REST — Pastelería Mil Sabores
 
 Backend con **Spring Boot 4.1**, **Spring Data JPA (Hibernate)** y base de datos **H2**.
-Incluye CRUD de **clientes**, **productos** y **pedidos**.
+Incluye CRUD de **clientes**, **productos** y **pedidos**, autenticación con **JWT**
+(Spring Security) y documentación interactiva con **Swagger UI**.
 
 ## Requisitos
 
@@ -18,6 +19,8 @@ mvn spring-boot:run
 ```
 
 - API: http://localhost:8080/api
+- **Swagger UI** (probar y leer la documentación): http://localhost:8080/swagger-ui.html
+- Especificación OpenAPI (JSON): http://localhost:8080/v3/api-docs
 - Consola de la base de datos: http://localhost:8080/h2-console
 
 Para entrar a la consola de H2 usa:
@@ -65,14 +68,76 @@ Al arrancar con las tablas vacías se cargan los **16 productos** del catálogo 
 
 | Método | Ruta | Qué hace |
 |---|---|---|
-| POST | `/api/auth/login` | Comprueba correo y contraseña. Devuelve el cliente (200) o error 401 |
+| POST | `/api/auth/login` | Comprueba correo y contraseña. Devuelve el **token JWT** y los datos del cliente (200), o error 401 |
+| POST | `/api/auth/registro` | Crea una cuenta como **CLIENTE** y devuelve el token (201). Siempre se crea como CLIENTE, aunque se envíe otro tipo |
 
 ```json
 { "correo": "alumno@duoc.cl", "password": "duoc1" }
 ```
 
-> Por ahora el login **no entrega un token**: devuelve los datos del cliente y el frontend los
-> guarda. Para producción hay que agregar JWT y proteger los demás endpoints.
+Respuesta (200):
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiJ9....",
+  "tipoToken": "Bearer",
+  "expiraEnSegundos": 7200,
+  "id": 3,
+  "nombre": "Daniela",
+  "correo": "alumno@duoc.cl",
+  "tipoUsuario": "CLIENTE"
+}
+```
+
+(La respuesta incluye además `run`, `apellidos`, `fechaNacimiento`, `region`, `comuna` y `direccion`.)
+
+## Seguridad con JWT
+
+1. El cliente inicia sesión en `/api/auth/login` y recibe un **token** firmado con HMAC-SHA256.
+2. En cada petición protegida envía la cabecera `Authorization: Bearer <token>`.
+3. El servidor verifica la firma, el emisor y la fecha de expiración. Si algo falla responde **401**.
+   Si el token es válido pero el rol no alcanza, responde **403**.
+
+El token lleva el correo (`sub`), el id del cliente (`uid`) y su tipo de usuario (`rol`). Nunca
+lleva la contraseña. **No hay sesiones en el servidor** (es *stateless*): para "cerrar sesión" basta
+con que el frontend borre el token.
+
+### Quién puede hacer qué
+
+| Recurso | Sin token | CLIENTE | VENDEDOR | ADMINISTRADOR |
+|---|:-:|:-:|:-:|:-:|
+| Login, registro, Swagger | ✅ | ✅ | ✅ | ✅ |
+| Ver productos (`GET /api/productos/**`) | ✅ | ✅ | ✅ | ✅ |
+| Crear / editar / eliminar productos | ❌ | ❌ | ❌ | ✅ |
+| Listar, crear, editar y eliminar clientes | ❌ | ❌ | ❌ | ✅ |
+| Ver un cliente (`GET /api/clientes/{id}`) | ❌ | solo el suyo | ❌ | ✅ |
+| Crear un pedido | ❌ | solo a su nombre | ✅ | ✅ |
+| Ver pedidos | ❌ | solo los suyos | todos | todos |
+| Cambiar el estado de un pedido | ❌ | ❌ | ✅ | ✅ |
+| Eliminar un pedido | ❌ | ❌ | ❌ | ✅ |
+
+### Configuración
+
+En `application.properties`:
+
+| Propiedad | Para qué sirve |
+|---|---|
+| `app.jwt.secret` | Clave con la que se firman los tokens (**mínimo 32 caracteres**). Se lee de la variable de entorno `JWT_SECRET` |
+| `app.jwt.emisor` | Nombre del emisor que se escribe y se exige en el token |
+| `app.jwt.expiracion-minutos` | Cuánto dura un token (por defecto 120) |
+
+> El valor por defecto de `app.jwt.secret` es **solo para desarrollo**. En un servidor real hay que
+> definir `JWT_SECRET` con una clave larga y secreta, y no subirla a GitHub.
+> Si se cambia la clave, todos los tokens emitidos antes dejan de ser válidos.
+
+### Probar con Swagger UI
+
+1. Abre http://localhost:8080/swagger-ui.html
+2. En **Autenticación → POST /api/auth/login** pulsa *Try it out* y *Execute* (por ejemplo con
+   `admin@gmail.com` / `admin1`).
+3. Copia el valor de `token` de la respuesta.
+4. Pulsa el botón **Authorize** (arriba a la derecha), pega el token **sin** la palabra `Bearer` y confirma.
+5. Los endpoints con candado ya se pueden probar. Si el token vence, repite desde el paso 2.
 
 ### Clientes · `/api/clientes`
 
@@ -197,6 +262,8 @@ Todos los errores usan el mismo formato:
 | Código | Cuándo |
 |---|---|
 | 400 | Datos inválidos, JSON mal formado o un valor que no existe (por ejemplo un estado inventado) |
+| 401 | Falta el token, está vencido o es inválido; o correo/contraseña incorrectos en el login |
+| 403 | El token es válido pero el rol no tiene permiso (o el dato pertenece a otro cliente) |
 | 404 | El registro no existe |
 | 409 | Duplicado, stock insuficiente, cambio de estado no permitido o registro en uso |
 
@@ -211,19 +278,25 @@ src/main/java/cl/pasteleria/milsabores/
   controller/   endpoints REST
   validation/   validador del RUN chileno
   exception/    errores y su conversión a JSON
-  config/       CORS, cifrado de contraseñas y datos iniciales
+  security/     JwtService (emite tokens), Seguridad (¿quién es?) y respuestas 401/403
+  config/       SecurityConfig, JwtConfig, OpenApiConfig, CORS, contraseñas y datos iniciales
 ```
 
 ## Conectar con el frontend React
 
 El CORS ya acepta `http://localhost:5173` (el puerto de Vite). Para cambiarlo, edita
-`app.cors.origins` en `application.properties`. El siguiente paso es que el frontend llame a
-esta API con `fetch` en lugar de usar `localStorage`.
+`app.cors.origins` en `application.properties`.
+
+El frontend guarda el token que entrega el login en `localStorage` (clave `token`) y lo envía en
+la cabecera `Authorization` de cada petición (ver `src/api/http.ts` y `src/api/token.ts`). Si el
+servidor responde 401, el frontend cierra la sesión y pide iniciar una nueva.
 
 ## Notas
 
-- La API **no tiene autenticación todavía**: cualquiera que llegue a ella puede usarla. Para
-  producción hay que agregar login con tokens (JWT) y proteger la consola de H2.
+- La consola de H2 y Swagger UI están abiertos para facilitar el desarrollo. En producción hay que
+  desactivarlos (`spring.h2.console.enabled=false` y `springdoc.swagger-ui.enabled=false`).
+- El token se guarda en `localStorage`, que es simple pero accesible desde JavaScript. Para una app
+  real conviene evaluar cookies `HttpOnly` y tokens de refresco.
 - `ddl-auto=update` es cómodo para desarrollar. En producción conviene usar migraciones (Flyway).
 - Spring Boot 3.5 terminó su soporte gratuito en junio de 2026, por eso el proyecto usa la rama 4.x.
   En la 4.x el starter web se llama `spring-boot-starter-webmvc`.
