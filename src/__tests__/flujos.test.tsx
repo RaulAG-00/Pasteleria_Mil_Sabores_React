@@ -7,7 +7,9 @@ import { AvisoProvider } from "../context/AvisoContext";
 import { AuthProvider } from "../context/AuthContext";
 import { ProductosProvider } from "../context/ProductosContext";
 import { CarritoProvider } from "../context/CarritoContext";
-import { crearApiFalsa, type ApiFalsa } from "./fakeApi";
+import { listarClientes } from "../api/clientes";
+import { ApiError } from "../api/http";
+import { crearApiFalsa, fabricarToken, type ApiFalsa } from "./fakeApi";
 import type { ClienteFalso } from "./fixtures";
 import type { ItemCarrito, MensajeContacto, Sesion } from "../types";
 
@@ -249,7 +251,7 @@ describe("registro, login y admin", () => {
     await user.type(screen.getByLabelText("Contraseña"), "abcd");
     await user.click(screen.getByRole("button", { name: "Registrarme" }));
     expect(screen.getByText(/RUN chileno válido/)).toBeTruthy();
-    expect(api.peticiones.some((p) => p.metodo === "POST" && p.ruta === "/clientes")).toBe(false);
+    expect(api.peticiones.some((p) => p.ruta === "/auth/registro")).toBe(false); // no llegó al servidor
 
     await escribirRun("12.345.678-5");
     await user.click(screen.getByRole("button", { name: "Registrarme" }));
@@ -261,6 +263,10 @@ describe("registro, login y admin", () => {
     const sesion = leer<Sesion & { password?: string }>("sesion");
     expect(sesion.id).toBe(nuevo?.id); // la sesión guarda el id del backend
     expect(sesion.password).toBeUndefined();
+    // El registro usa /auth/registro (público) y deja guardado el token que entregó el servidor.
+    expect(api.peticiones.some((p) => p.metodo === "POST" && p.ruta === "/clientes")).toBe(false);
+    expect(api.peticiones.find((p) => p.ruta === "/auth/registro")?.autorizacion).toBeUndefined();
+    expect(localStorage.getItem("token")).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
   });
 
   it("registro: un correo ya existente se rechaza (409)", async () => {
@@ -343,6 +349,110 @@ describe("registro, login y admin", () => {
     await user.click(within(filaDe("admin@gmail.com")).getByRole("button", { name: "Eliminar" }));
     expect(await screen.findByText("No puedes eliminar tu propio usuario.")).toBeTruthy();
     expect(screen.getByText("admin@gmail.com")).toBeTruthy();
+  });
+});
+
+describe("JWT: token de sesión", () => {
+  it("el login guarda el token y lo envía en las peticiones protegidas", async () => {
+    const user = userEvent.setup();
+    montar("/");
+    await iniciarSesion(user, "alumno@duoc.cl", "duoc1");
+    const token = localStorage.getItem("token");
+    expect(token).toBeTruthy();
+    // El token no se envía al iniciar sesión (todavía no existe)...
+    expect(api.peticiones.find((p) => p.ruta === "/auth/login")?.autorizacion).toBeUndefined();
+
+    await user.click(within(cabecera()).getByText(/Productos/));
+    await esperarCatalogo();
+    await agregarDesdeCatalogo(user, "Torta Vegana de Chocolate");
+    await user.click(within(cabecera()).getByText(/Carrito/));
+    await user.click(screen.getByRole("button", { name: "Comprar" }));
+    expect(await screen.findByText("Compra realizada por $40.000.")).toBeTruthy();
+
+    // ...pero sí viaja en cada petición protegida, como "Bearer <token>".
+    expect(pedidosCreados()[0].autorizacion).toBe(`Bearer ${token}`);
+  });
+
+  it("sin sesión el catálogo se pide sin cabecera Authorization", async () => {
+    montar("/productos");
+    await esperarCatalogo();
+    expect(api.peticiones[0]).toMatchObject({ metodo: "GET", ruta: "/productos" });
+    expect(api.peticiones[0].autorizacion).toBeUndefined();
+  });
+
+  it("login y registro nunca envían el token, aunque haya uno guardado", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("token", fabricarToken({ id: 2, correo: "cliente@gmail.com", tipoUsuario: "CLIENTE" }));
+    montar("/login");
+    await user.type(screen.getByLabelText("Correo"), "alumno@duoc.cl");
+    await user.type(screen.getByLabelText("Contraseña"), "duoc1");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    await within(cabecera()).findByText(/^Hola, /);
+    expect(api.peticiones.find((p) => p.ruta === "/auth/login")?.autorizacion).toBeUndefined();
+  });
+
+  it("cerrar sesión borra el token", async () => {
+    const user = userEvent.setup();
+    montar("/");
+    await iniciarSesion(user, "cliente@gmail.com", "1234");
+    expect(localStorage.getItem("token")).toBeTruthy();
+    await user.click(within(cabecera()).getByText("Cerrar sesión"));
+    expect(localStorage.getItem("token")).toBeNull();
+    expect(localStorage.getItem("sesion")).toBeNull();
+  });
+
+  it("un token vencido no se envía y se elimina", async () => {
+    localStorage.setItem("token", fabricarToken({ id: 2, correo: "cliente@gmail.com", tipoUsuario: "CLIENTE" }, -5));
+    montar("/productos");
+    await esperarCatalogo();
+    expect(api.peticiones[0].autorizacion).toBeUndefined();
+    expect(localStorage.getItem("token")).toBeNull();
+  });
+
+  it("una sesión guardada cuyo token ya venció se cierra con un aviso", async () => {
+    const cliente = { id: 2, correo: "cliente@gmail.com", tipoUsuario: "CLIENTE" as const };
+    localStorage.setItem("token", fabricarToken(cliente, -5));
+    localStorage.setItem("sesion", JSON.stringify({
+      id: 2, run: "22.222.222-2", nombre: "Carlos", apellidos: "Cliente",
+      correo: "cliente@gmail.com", fechaNacimiento: "1992-07-20", tipoUsuario: "Cliente",
+    }));
+    montar("/");
+    expect(await screen.findByText("Tu sesión expiró. Inicia sesión nuevamente.")).toBeTruthy();
+    expect(within(cabecera()).getByText("Iniciar sesión")).toBeTruthy();
+    expect(localStorage.getItem("sesion")).toBeNull();
+    expect(localStorage.getItem("token")).toBeNull();
+  });
+
+  it("si el servidor responde 401 mientras hay sesión, se cierra la sesión y se conserva el carrito", async () => {
+    const user = userEvent.setup();
+    montar("/");
+    await iniciarSesion(user, "alumno@duoc.cl", "duoc1");
+    await user.click(within(cabecera()).getByText(/Productos/));
+    await esperarCatalogo();
+    await agregarDesdeCatalogo(user, "Torta Vegana de Chocolate");
+    await user.click(within(cabecera()).getByText(/Carrito/));
+
+    // El token vence mientras la persona tiene la página abierta.
+    localStorage.setItem("token", fabricarToken({ id: 3, correo: "alumno@duoc.cl", tipoUsuario: "CLIENTE" }, -1));
+    await user.click(screen.getByRole("button", { name: "Comprar" }));
+
+    await waitFor(() => expect(within(cabecera()).getByText("Iniciar sesión")).toBeTruthy());
+    expect(localStorage.getItem("token")).toBeNull();
+    expect(localStorage.getItem("sesion")).toBeNull();
+    expect(leer<ItemCarrito[]>("carrito")).toHaveLength(1); // la compra no se pierde
+    expect(api.pedidos).toHaveLength(0);
+  });
+
+  it("un 403 (rol insuficiente) NO cierra la sesión", async () => {
+    const user = userEvent.setup();
+    montar("/");
+    await iniciarSesion(user, "cliente@gmail.com", "1234");
+
+    // Un cliente intenta listar los usuarios: solo lo puede hacer el administrador.
+    await expect(listarClientes()).rejects.toMatchObject({ status: 403 });
+    await expect(listarClientes()).rejects.toBeInstanceOf(ApiError);
+    expect(within(cabecera()).getByText(/^Hola, /)).toBeTruthy();
+    expect(localStorage.getItem("token")).toBeTruthy();
   });
 });
 

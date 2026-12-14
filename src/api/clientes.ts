@@ -48,7 +48,7 @@ export function aUsuario(c: ClienteApi): Usuario {
 }
 
 /** Frontend -> backend. */
-function aSolicitud(datos: DatosUsuario) {
+export function aSolicitud(datos: DatosUsuario) {
   return {
     run: datos.run,
     nombre: datos.nombre,

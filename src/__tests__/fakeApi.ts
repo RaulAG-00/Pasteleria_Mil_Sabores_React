@@ -11,6 +11,8 @@ export interface PeticionRegistrada {
   metodo: string;
   ruta: string;
   cuerpo: unknown;
+  /** Valor de la cabecera Authorization que envió el frontend (undefined si no la envió). */
+  autorizacion?: string;
 }
 
 export interface ApiFalsa {
@@ -37,6 +39,44 @@ function error(estado: number, mensaje: string): Response {
 }
 
 const sinPassword = ({ password: _password, ...resto }: ClienteFalso): ClienteApi => resto;
+
+// ---------- Tokens JWT falsos ----------
+// Tienen la misma forma que los del backend (cabecera.contenido.firma, en base64 de URL) para que
+// el frontend pueda leer su fecha de expiración. La firma es falsa: aquí no se verifica.
+const aBase64Url = (objeto: unknown): string =>
+  btoa(JSON.stringify(objeto)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** Crea un token como el que entrega el backend. `minutos` negativos = ya vencido. */
+export function fabricarToken(cliente: Pick<ClienteApi, "id" | "correo" | "tipoUsuario">, minutos = 120): string {
+  const ahora = Math.floor(Date.now() / 1000);
+  const contenido = {
+    iss: "milsabores-api",
+    sub: cliente.correo,
+    uid: cliente.id,
+    rol: cliente.tipoUsuario,
+    iat: ahora,
+    exp: ahora + minutos * 60,
+  };
+  return `${aBase64Url({ alg: "HS256", typ: "JWT" })}.${aBase64Url(contenido)}.firma-falsa`;
+}
+
+interface ContenidoToken {
+  uid: number;
+  rol: string;
+  exp: number;
+}
+
+/** Lee el token de la cabecera Authorization; null si falta, está mal formado o ya venció. */
+function leerContenido(autorizacion: string | undefined): ContenidoToken | null {
+  if (!autorizacion?.startsWith("Bearer ")) return null;
+  try {
+    const parte = autorizacion.slice(7).split(".")[1];
+    const contenido = JSON.parse(atob(parte.replace(/-/g, "+").replace(/_/g, "/"))) as ContenidoToken;
+    return contenido.exp * 1000 > Date.now() ? contenido : null;
+  } catch {
+    return null;
+  }
+}
 
 function edadDe(fechaNacimiento: string | null): number | null {
   if (!fechaNacimiento) return null;
@@ -65,23 +105,12 @@ export function crearApiFalsa({ clientesExtra = [] }: Opciones = {}): ApiFalsa {
       const ruta = url.replace(API_URL, "");
       const metodo = (init?.method ?? "GET").toUpperCase();
       const cuerpo: Record<string, any> = init?.body ? JSON.parse(String(init.body)) : {};
-      api.peticiones.push({ metodo, ruta, cuerpo: init?.body ? cuerpo : undefined });
+      const cabeceras = (init?.headers ?? {}) as Record<string, string>;
+      const autorizacion = cabeceras["Authorization"];
+      api.peticiones.push({ metodo, ruta, cuerpo: init?.body ? cuerpo : undefined, autorizacion });
 
-      // ----- productos -----
-      if (metodo === "GET" && ruta === "/productos") return json(200, api.productos);
-
-      // ----- autenticación -----
-      if (metodo === "POST" && ruta === "/auth/login") {
-        const cliente = api.clientes.find(
-          (c) => c.correo === String(cuerpo.correo).toLowerCase() && c.password === cuerpo.password
-        );
-        return cliente ? json(200, sinPassword(cliente)) : error(401, "Correo o contraseña incorrectos.");
-      }
-
-      // ----- clientes -----
-      if (metodo === "GET" && ruta === "/clientes") return json(200, api.clientes.map(sinPassword));
-
-      if (metodo === "POST" && ruta === "/clientes") {
+      // Crea un cliente validando duplicados (lo usan POST /clientes y POST /auth/registro).
+      const crearCliente = (tipoForzado?: string): ClienteFalso | Response => {
         const correo = String(cuerpo.correo).toLowerCase();
         if (api.clientes.some((c) => c.correo === correo)) return error(409, "Ya existe un cliente con ese correo.");
         if (api.clientes.some((c) => c.run === cuerpo.run)) return error(409, "Ya existe un cliente con ese RUN.");
@@ -94,14 +123,54 @@ export function crearApiFalsa({ clientesExtra = [] }: Opciones = {}): ApiFalsa {
           apellidos: cuerpo.apellidos,
           correo,
           fechaNacimiento: cuerpo.fechaNacimiento ?? null,
-          tipoUsuario: cuerpo.tipoUsuario ?? "CLIENTE",
+          tipoUsuario: tipoForzado ?? cuerpo.tipoUsuario ?? "CLIENTE",
           region: cuerpo.region,
           comuna: cuerpo.comuna,
           direccion: cuerpo.direccion,
           password: cuerpo.password,
         };
         api.clientes.push(nuevo);
-        return json(201, sinPassword(nuevo));
+        return nuevo;
+      };
+
+      // Respuesta de login y registro: datos del cliente + token (igual que AuthResponse del backend).
+      const conToken = (cliente: ClienteFalso) => ({
+        ...sinPassword(cliente),
+        token: fabricarToken(cliente),
+        tipoToken: "Bearer",
+        expiraEnSegundos: 7200,
+      });
+
+      // ----- rutas públicas (no piden token) -----
+      if (metodo === "GET" && ruta === "/productos") return json(200, api.productos);
+
+      if (metodo === "POST" && ruta === "/auth/login") {
+        const cliente = api.clientes.find(
+          (c) => c.correo === String(cuerpo.correo).toLowerCase() && c.password === cuerpo.password
+        );
+        return cliente ? json(200, conToken(cliente)) : error(401, "Correo o contraseña incorrectos.");
+      }
+
+      // El registro siempre crea un CLIENTE, sin importar el tipo que venga en el JSON.
+      if (metodo === "POST" && ruta === "/auth/registro") {
+        const resultado = crearCliente("CLIENTE");
+        return resultado instanceof Response ? resultado : json(201, conToken(resultado));
+      }
+
+      // ----- desde aquí todo exige un token válido (como las reglas de SecurityConfig) -----
+      const sesion = leerContenido(autorizacion);
+      if (!sesion) return error(401, "Debes iniciar sesión para acceder a este recurso.");
+      const esAdmin = sesion.rol === "ADMINISTRADOR";
+      const sinPermiso = () => error(403, "No tienes permisos para realizar esta acción.");
+
+      // ----- clientes (solo el administrador) -----
+      if (ruta.startsWith("/clientes") && !esAdmin) return sinPermiso();
+
+      if (metodo === "GET" && ruta === "/clientes") return json(200, api.clientes.map(sinPassword));
+
+      if (metodo === "POST" && ruta === "/clientes") {
+        const resultado = crearCliente();
+        return resultado instanceof Response ? resultado : json(201, sinPassword(resultado));
       }
 
       const coincidencia = ruta.match(/^\/clientes\/(\d+)$/);
@@ -135,6 +204,8 @@ export function crearApiFalsa({ clientesExtra = [] }: Opciones = {}): ApiFalsa {
 
       // ----- pedidos -----
       if (metodo === "POST" && ruta === "/pedidos") {
+        // Un cliente solo puede crear pedidos a su nombre.
+        if (!esAdmin && cuerpo.clienteId !== sesion.uid) return sinPermiso();
         const cliente = api.clientes.find((c) => c.id === cuerpo.clienteId);
         if (!cliente) return error(404, "No existe un cliente con id " + cuerpo.clienteId + ".");
 
